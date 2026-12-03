@@ -107,6 +107,31 @@ def load_deployment_config():
                 f"Missing retention_agent.{field}"
             )
 
+    # Optional deployment step selection. If omitted, all steps remain enabled.
+    deployment_steps = config.get("deployment_steps", {})
+    if not isinstance(deployment_steps, dict):
+        raise ValueError("'deployment_steps' must be a JSON object.")
+
+    allowed_steps = {
+        "parquet_transfer",
+        "production_permissions",
+        "external_table_creation",
+        "retention_registration",
+    }
+
+    unknown_steps = set(deployment_steps) - allowed_steps
+    if unknown_steps:
+        raise ValueError(
+            "Unknown deployment_steps setting(s): "
+            + ", ".join(sorted(unknown_steps))
+        )
+
+    for step_name, enabled in deployment_steps.items():
+        if not isinstance(enabled, bool):
+            raise ValueError(
+                f"deployment_steps.{step_name} must be true or false."
+            )
+
     return config
 
 
@@ -303,9 +328,9 @@ def run_external_table_creation(external_config, python_executable, production_d
             f"External Table main.pyc not found: {main_script}"
         )
 
-    print(f"Application path : {application_path}")
-    print(f"Python           : {python_executable}")
-    print(f"Parquet path     : {production_destination}")
+    print(f"Script path    : {application_path}")
+    print(f"Python         : {python_executable}")
+    print(f"Parquet path   : {production_destination}")
 
     # STEP 1: Check/install External Table configuration.
     setup_external_table_config(
@@ -318,7 +343,7 @@ def run_external_table_creation(external_config, python_executable, production_d
 
     # STEP 3: Execute single-application mode.
     print("\nStarting External Table creation...")
-    print("Selected mode: Single Application")
+    print("Using mode: 1. Single Application Name\n")
 
     application_input = (
         f"1\n"
@@ -335,11 +360,11 @@ def run_external_table_creation(external_config, python_executable, production_d
 
     if result.returncode != 0:
         raise RuntimeError(
-            "External Table application failed "
+            "External Table script failed "
             f"with exit code {result.returncode}."
         )
 
-    print("\nExternal Table application process completed.")
+    print("\nExternal Table script process completed.")
 
     # STEP 4: Validate the generated report.
     validate_external_table_report(
@@ -347,7 +372,7 @@ def run_external_table_creation(external_config, python_executable, production_d
         previous_reports,
     )
 
-    print("\nExternal Table creation stage completed.")
+    print("\nExternal Table Report Validation completed.")
 
 
 
@@ -519,7 +544,7 @@ def run_retention_agent(
 
 
 def run_deployment():
-    """Execute the Stage-to-Production deployment workflow."""
+    """Execute the selected Stage-to-Production deployment workflow."""
 
     print("\n========================================")
     print(f"{CYAN}     PARQUET DEPLOYMENT TO PRODUCTION{RESET}")
@@ -533,6 +558,29 @@ def run_deployment():
     permission_config = config["permissions"]
     external_config = config["external_table"]
     retention_config = config["retention_agent"]
+
+    # Missing deployment_steps or missing individual flags default to True.
+    configured_steps = config.get("deployment_steps", {})
+    deployment_steps = {
+        "parquet_transfer": configured_steps.get(
+            "parquet_transfer", True
+        ),
+        "production_permissions": configured_steps.get(
+            "production_permissions", True
+        ),
+        "external_table_creation": configured_steps.get(
+            "external_table_creation", True
+        ),
+        "retention_registration": configured_steps.get(
+            "retention_registration", True
+        ),
+    }
+
+    if not any(deployment_steps.values()):
+        raise ValueError(
+            "All deployment steps are disabled. Enable at least one step "
+            "in deployment_config.json."
+        )
 
     # Production destination is the parent directory.
     destination_root = Path(
@@ -550,49 +598,104 @@ def run_deployment():
     # Final destination includes the Stage application folder.
     destination = destination_root / source_folder_name
 
-    print(f"\nProduction application path : {destination}")
+    print(f"\nProduction Parquet Destination path : {destination}")
+    print("\nSelected deployment steps:")
+
+    step_labels = [
+        ("parquet_transfer", "Parquet Transfer"),
+        ("production_permissions", "Production Permissions"),
+        ("external_table_creation", "External Table Creation"),
+        ("retention_registration", "Retention Registration"),
+    ]
+
+    for step_key, step_label in step_labels:
+        status = "ENABLED" if deployment_steps[step_key] else "SKIPPED"
+        print(f"  {step_label:<30} : {status}")
+
+    # If transfer is disabled, any selected downstream step needs
+    # the existing Production application directory.
+    downstream_steps_selected = any(
+        deployment_steps[key]
+        for key in (
+            "production_permissions",
+            "external_table_creation",
+            "retention_registration",
+        )
+    )
+
+    if not deployment_steps["parquet_transfer"] and downstream_steps_selected:
+        if not destination.is_dir():
+            raise FileNotFoundError(
+                "Parquet transfer is disabled, but the existing Production "
+                f"application directory does not exist: {destination}"
+            )
 
     # STEP 1: Transfer
     print(f"\n {YELLOW}---[STEP 1/4] Stage-to-Production Parquet Transfer---{RESET}")
 
-    transfer_from_stage(stage_config, destination)
-
-    print(f"\n{GREEN}Stage-to-Production parquet file transfer completed.{RESET}")
-    print(f"\n{GREEN}Transfer validation passed.{RESET}")
+    if deployment_steps["parquet_transfer"]:
+        transfer_from_stage(stage_config, destination)
+        print(
+            f"\n{GREEN}1/4 - Stage-to-Production parquet file transfer "
+            f"completed.{RESET}"
+        )
+        print(f"\n{GREEN}Transfer validation passed.{RESET}")
+    else:        print("SKIPPED - Disabled in deployment configuration.")
 
     # STEP 2: Permissions
     print(f"\n {YELLOW}---[STEP 2/4] Apply Production Permissions---{RESET}")
 
-    apply_permissions(
-        target_path=destination,
-        owner=permission_config["owner"],
-        group=permission_config["group"],
-        mode=permission_config["mode"],
-    )
+    if deployment_steps["production_permissions"]:
+        if not destination.is_dir():
+            raise FileNotFoundError(
+                f"Production application directory not found: {destination}"
+            )
 
-    print(f"\n{GREEN}Production permissions applied.{RESET}")
+        apply_permissions(
+            target_path=destination,
+            owner=permission_config["owner"],
+            group=permission_config["group"],
+            mode=permission_config["mode"],
+        )
+        print(f"\n{GREEN}2/4 - Production permissions applied.{RESET}")
+    else:
+        print("SKIPPED - Disabled in deployment configuration.")
 
     # STEP 3: External Table creation
     print(f"\n {YELLOW}---[STEP 3/4] External Table Creation---{RESET}")
 
-    run_external_table_creation(
-        external_config=external_config,
-        python_executable=python_executable,
-        production_destination=destination,
-    )
+    if deployment_steps["external_table_creation"]:
+        if not destination.is_dir():
+            raise FileNotFoundError(
+                f"Production application directory not found: {destination}"
+            )
 
-    print(f"\n{GREEN}External Table creation completed successfully.{RESET}")
+        run_external_table_creation(
+            external_config=external_config,
+            python_executable=python_executable,
+            production_destination=destination,
+        )
+        print(f"\n{GREEN}3/4 - External Table creation process completed successfully.{RESET}")
+    else:
+        print("SKIPPED - Disabled in deployment configuration.")
 
     # STEP 4: Retention Agent
     print(f"\n {YELLOW}---[STEP 4/4] Parquet Retention Agent---{RESET}")
 
-    run_retention_agent(
-        retention_config=retention_config,
-        python_executable=python_executable,
-        production_destination=destination
-    )
+    if deployment_steps["retention_registration"]:
+        if not destination.is_dir():
+            raise FileNotFoundError(
+                f"Production application directory not found: {destination}"
+            )
 
-    print(f"\n{GREEN}Parquet Retention Policy applied successfully.{RESET}")
+        run_retention_agent(
+            retention_config=retention_config,
+            python_executable=python_executable,
+            production_destination=destination,
+        )
+        print(f"\n{GREEN}4/4 - Parquet Retention Policy applied successfully.{RESET}")
+    else:
+        print("SKIPPED - Disabled in deployment configuration.")
 
     print("\n========================================")
     print(f"{GREEN}     DEPLOYMENT STEPS COMPLETED{RESET}")

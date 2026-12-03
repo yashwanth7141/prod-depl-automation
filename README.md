@@ -86,6 +86,13 @@ Before executing the deployment, update `deployment_config.json` with the approp
 {
     "python_executable": "/path/to/python3.12",
 
+    "deployment_steps": {           //setting value to `false` skips that step from execution 
+        "parquet_transfer": true,
+        "production_permissions": true,
+        "external_table_creation": true,
+        "retention_registration": true
+    },
+
     "stage": {
         "host": "stage-server.example.com",
         "port": 22,

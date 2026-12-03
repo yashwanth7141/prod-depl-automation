@@ -1,6 +1,13 @@
 {
     "python_executable": "/home/postgres/yashwanth/codebase/thirteen/bin/python3.12",
 
+    "deployment_steps": {
+        "parquet_transfer": true,
+        "production_permissions": true,
+        "external_table_creation": true,
+        "retention_registration": true
+    },
+
     "stage": {
         "host": "archive223.estuate.com",
         "port": 22,
