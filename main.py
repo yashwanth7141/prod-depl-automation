@@ -4,6 +4,7 @@ import os
 import subprocess
 import sys
 import csv
+import argparse
 from pathlib import Path
 from datetime import date
 
@@ -60,7 +61,6 @@ def load_deployment_config():
     required_stage_fields = [
         "host",
         "username",
-        "source_path",
     ]
 
     for field in required_stage_fields:
@@ -98,7 +98,6 @@ def load_deployment_config():
 
     required_retention_fields = [
         "application_path",
-        "retention_date",
     ]
 
     for field in required_retention_fields:
@@ -296,9 +295,9 @@ def run_external_table_creation(external_config, python_executable, production_d
         external_config["application_path"]
     ).expanduser().resolve()
 
-    python_executable = Path(
-        python_executable
-    ).expanduser().resolve()
+    # python_executable = Path(
+    #     python_executable
+    # ).expanduser().resolve()
 
     main_script = application_path / "main.pyc"
     reports_directory = application_path / "reports"
@@ -313,10 +312,10 @@ def run_external_table_creation(external_config, python_executable, production_d
             f"{application_path}"
         )
 
-    if not python_executable.is_file():
-        raise FileNotFoundError(
-            f"Python executable not found: {python_executable}"
-        )
+    # if not python_executable.is_file():
+    #     raise FileNotFoundError(
+    #         f"Python executable not found: {python_executable}"
+    #     )
 
     if not os.access(python_executable, os.X_OK):
         raise PermissionError(
@@ -465,9 +464,9 @@ def run_retention_agent(
         retention_config["application_path"]
     ).expanduser().resolve()
 
-    python_executable = Path(
-        python_executable
-    ).expanduser().resolve()
+    # python_executable = Path(
+    #     python_executable
+    # ).expanduser().resolve()
 
     main_script = application_path / "main.pyc"
 
@@ -476,10 +475,10 @@ def run_retention_agent(
             f"Retention Agent directory not found: {application_path}"
         )
 
-    if not python_executable.is_file():
-        raise FileNotFoundError(
-            f"Python executable not found: {python_executable}"
-        )
+    # if not python_executable.is_file():
+    #     raise FileNotFoundError(
+    #         f"Python executable not found: {python_executable}"
+    #     )
 
     if not main_script.is_file():
         raise FileNotFoundError(
@@ -543,8 +542,8 @@ def run_retention_agent(
 
 
 
-def run_deployment():
-    """Execute the selected Stage-to-Production deployment workflow."""
+def run_deployment(stage_source_path=None, retention_date=None):
+    """Execute deployment, applying CLI values over JSON defaults."""
 
     print("\n========================================")
     print(f"{CYAN}     PARQUET DEPLOYMENT TO PRODUCTION{RESET}")
@@ -558,6 +557,31 @@ def run_deployment():
     permission_config = config["permissions"]
     external_config = config["external_table"]
     retention_config = config["retention_agent"]
+
+    # Command-line values take precedence; otherwise retain JSON values.
+    if stage_source_path is not None:
+        stage_source_path = stage_source_path.strip()
+        if not stage_source_path:
+            raise ValueError("The Stage source path provided on the command line is empty.")
+        stage_config["source_path"] = stage_source_path
+
+    if retention_date is not None:
+        retention_date = retention_date.strip()
+        if not retention_date:
+            raise ValueError("The retention date provided on the command line is empty.")
+        retention_config["retention_date"] = retention_date
+
+    if not stage_config.get("source_path"):
+        raise ValueError(
+            "Stage source path is missing. Provide --stage-source-path "
+            "or configure stage.source_path in deployment_config.json."
+        )
+
+    if not retention_config.get("retention_date"):
+        raise ValueError(
+            "Retention date is missing. Provide --retention-date "
+            "or configure retention_agent.retention_date in deployment_config.json."
+        )
 
     # Missing deployment_steps or missing individual flags default to True.
     configured_steps = config.get("deployment_steps", {})
@@ -640,7 +664,8 @@ def run_deployment():
             f"completed.{RESET}"
         )
         print(f"\n{GREEN}Transfer validation passed.{RESET}")
-    else:        print("SKIPPED - Disabled in deployment configuration.")
+    else:        
+        print("SKIPPED - Disabled in deployment configuration.")
 
     # STEP 2: Permissions
     print(f"\n {YELLOW}---[STEP 2/4] Apply Production Permissions---{RESET}")
@@ -702,10 +727,73 @@ def run_deployment():
     print("========================================")
 
 
+def parse_command_line_arguments():
+    """Parse optional Stage source path and retention date overrides."""
+
+    parser = argparse.ArgumentParser(
+        description="Deploy Stage Parquet files to Production."
+    )
+
+    # Optional positional arguments:
+    # python3.12 main.py <stage_source_path> <retention_date>
+    parser.add_argument(
+        "stage_source_path",
+        nargs="?",
+        help="Override stage.source_path from deployment_config.json.",
+    )
+    parser.add_argument(
+        "retention_date",
+        nargs="?",
+        help="Override retention_agent.retention_date from deployment_config.json (YYYY-MM-DD).",
+    )
+
+    # Named options allow either value to be supplied independently.
+    parser.add_argument(
+        "--stage-source-path",
+        dest="stage_source_path_option",
+        help="Override the Stage source directory.",
+    )
+    parser.add_argument(
+        "--retention-date",
+        dest="retention_date_option",
+        help="Override the retention date (YYYY-MM-DD).",
+    )
+
+    args = parser.parse_args()
+
+    if args.stage_source_path and args.stage_source_path_option:
+        parser.error(
+            "Provide the Stage source path either positionally or with "
+            "--stage-source-path, not both."
+        )
+
+    if args.retention_date and args.retention_date_option:
+        parser.error(
+            "Provide the retention date either positionally or with "
+            "--retention-date, not both."
+        )
+
+    stage_source_path = (
+        args.stage_source_path_option
+        if args.stage_source_path_option is not None
+        else args.stage_source_path
+    )
+    retention_date = (
+        args.retention_date_option
+        if args.retention_date_option is not None
+        else args.retention_date
+    )
+
+    return stage_source_path, retention_date
+
 
 def main():
     try:
-        run_deployment()
+        stage_source_path, retention_date = parse_command_line_arguments()
+        run_deployment(
+            stage_source_path=stage_source_path,
+            retention_date=retention_date,
+        )
 
     except Exception as exc:
         print("\n========================================")

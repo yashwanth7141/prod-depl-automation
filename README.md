@@ -86,7 +86,7 @@ Before executing the deployment, update `deployment_config.json` with the approp
 {
     "python_executable": "/path/to/python3.12",
 
-    "deployment_steps": {           //setting value to `false` skips that step from execution 
+    "deployment_steps": {                                           //setting value to `false` skips that step from execution 
         "parquet_transfer": true,
         "production_permissions": true,
         "external_table_creation": true,
@@ -97,7 +97,7 @@ Before executing the deployment, update `deployment_config.json` with the approp
         "host": "stage-server.example.com",
         "port": 22,
         "username": "stage_user",
-        "source_path": "/path/to/stage/parquet/application"
+        "source_path": "/path/to/stage/parquet/application"         //optional value, can be passed in cli
     },
 
     "production": {
@@ -116,7 +116,7 @@ Before executing the deployment, update `deployment_config.json` with the approp
 
     "retention_agent": {
         "application_path": "/path/to/retention-agent",
-        "retention_date": "2026-12-31"
+        "retention_date": "2026-12-31"                              //optional value, can be passed in cli
     }
 }
 ```
@@ -253,7 +253,12 @@ The generated CSV is imported using the Retention Agent's import command, follow
 Run the deployment from the project directory:
 
 ```bash
-python main.py
+python3.12 main.py
+```
+
+or 
+```bash
+python3.12 main.py "/path/to/stage/application" "YYYY-MM-DD"
 ```
 
 The automation executes the complete workflow sequentially.
